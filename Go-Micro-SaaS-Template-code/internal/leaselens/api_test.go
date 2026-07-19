@@ -66,7 +66,11 @@ func TestAPIRejectsUnsupportedDocument(t *testing.T) {
 }
 
 func TestAPIPassesCapabilityToken(t *testing.T) {
-	backend := &fakeBackend{lease: Lease{LeaseID: "lease-1", Status: StatusQueued}}
+	backend := &fakeBackend{lease: Lease{
+		LeaseID: "lease-1",
+		Status:  StatusSucceeded,
+		Result:  &Analysis{Summary: "Plain English", OverallRisk: "LOW"},
+	}}
 	api := NewAPI(backend, slog.Default())
 	result, err := api.Handle(context.Background(), events.APIGatewayV2HTTPRequest{
 		RouteKey:       "GET /leases/{leaseId}",
@@ -76,6 +80,8 @@ func TestAPIPassesCapabilityToken(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 200, result.StatusCode)
 	require.Equal(t, "secret", backend.token)
+	require.Contains(t, result.Body, `"result":{"summary":"Plain English"`)
+	require.NotContains(t, result.Body, "ResultJSON")
 }
 
 func TestAPIMasksInternalErrors(t *testing.T) {

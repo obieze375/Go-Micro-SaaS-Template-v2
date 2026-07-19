@@ -1,7 +1,6 @@
 package leaselens
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -11,6 +10,7 @@ const (
 	StatusAwaitingUpload = "AWAITING_UPLOAD"
 	StatusQueued         = "QUEUED"
 	StatusProcessing     = "PROCESSING"
+	StatusFinalizing     = "FINALIZING"
 	StatusSucceeded      = "SUCCEEDED"
 	StatusFailed         = "FAILED"
 )
@@ -22,20 +22,21 @@ var (
 )
 
 type Lease struct {
-	PK          string          `dynamodbav:"pk" json:"-"`
-	SK          string          `dynamodbav:"sk" json:"-"`
-	LeaseID     string          `dynamodbav:"leaseId" json:"leaseId"`
-	Filename    string          `dynamodbav:"filename" json:"filename"`
-	ContentType string          `dynamodbav:"contentType" json:"contentType"`
-	ObjectKey   string          `dynamodbav:"objectKey" json:"-"`
-	State       string          `dynamodbav:"state" json:"state"`
-	Status      string          `dynamodbav:"status" json:"status"`
-	TokenHash   string          `dynamodbav:"tokenHash" json:"-"`
-	Result      json.RawMessage `dynamodbav:"result,omitempty" json:"result,omitempty"`
-	Error       string          `dynamodbav:"error,omitempty" json:"error,omitempty"`
-	CreatedAt   string          `dynamodbav:"createdAt" json:"createdAt"`
-	UpdatedAt   string          `dynamodbav:"updatedAt" json:"updatedAt"`
-	ExpiresAt   int64           `dynamodbav:"expiresAt" json:"expiresAt"`
+	PK          string    `dynamodbav:"pk" json:"-"`
+	SK          string    `dynamodbav:"sk" json:"-"`
+	LeaseID     string    `dynamodbav:"leaseId" json:"leaseId"`
+	Filename    string    `dynamodbav:"filename" json:"filename"`
+	ContentType string    `dynamodbav:"contentType" json:"contentType"`
+	ObjectKey   string    `dynamodbav:"objectKey" json:"-"`
+	State       string    `dynamodbav:"state" json:"state"`
+	Status      string    `dynamodbav:"status" json:"status"`
+	TokenHash   string    `dynamodbav:"tokenHash" json:"-"`
+	ResultJSON  string    `dynamodbav:"result,omitempty" json:"-"`
+	Result      *Analysis `dynamodbav:"-" json:"result,omitempty"`
+	Error       string    `dynamodbav:"error,omitempty" json:"error,omitempty"`
+	CreatedAt   string    `dynamodbav:"createdAt" json:"createdAt"`
+	UpdatedAt   string    `dynamodbav:"updatedAt" json:"updatedAt"`
+	ExpiresAt   int64     `dynamodbav:"expiresAt" json:"expiresAt"`
 }
 
 type Analysis struct {

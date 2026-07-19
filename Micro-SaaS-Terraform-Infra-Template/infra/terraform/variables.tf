@@ -104,13 +104,13 @@ variable "queue_message_retention_seconds" {
 variable "api_throttling_burst_limit" {
   description = "API Gateway default route burst throttling limit."
   type        = number
-  default     = 50
+  default     = 20
 }
 
 variable "api_throttling_rate_limit" {
   description = "API Gateway default route steady-state throttling rate limit."
   type        = number
-  default     = 100
+  default     = 10
 }
 
 variable "worker_batch_limit" {
@@ -129,6 +129,12 @@ variable "worker_event_batch_size" {
   description = "SQS event source mapping batch size for the worker Lambda."
   type        = number
   default     = 1
+}
+
+variable "worker_reserved_concurrency" {
+  description = "Maximum concurrent analysis workers, limiting model spend."
+  type        = number
+  default     = 2
 }
 
 variable "worker_result_ttl_days" {

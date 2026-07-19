@@ -84,7 +84,7 @@ func (b *AWSBackend) QueueAnalysis(ctx context.Context, leaseID, accessToken str
 	if err != nil {
 		return Lease{}, err
 	}
-	if lease.Status == StatusSucceeded || lease.Status == StatusProcessing {
+	if lease.Status == StatusSucceeded || lease.Status == StatusProcessing || lease.Status == StatusQueued {
 		return lease, nil
 	}
 	head, err := b.s3.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(b.bucket), Key: aws.String(lease.ObjectKey)})
@@ -99,10 +99,13 @@ func (b *AWSBackend) QueueAnalysis(ctx context.Context, leaseID, accessToken str
 		TableName:                aws.String(b.tableName),
 		Key:                      leaseKey(leaseID),
 		UpdateExpression:         aws.String("SET #status = :status, updatedAt = :updated REMOVE #error"),
+		ConditionExpression:      aws.String("attribute_exists(pk) AND (#status = :awaiting OR #status = :failed)"),
 		ExpressionAttributeNames: map[string]string{"#status": "status", "#error": "error"},
 		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":status":  &types.AttributeValueMemberS{Value: StatusQueued},
-			":updated": &types.AttributeValueMemberS{Value: now},
+			":status":   &types.AttributeValueMemberS{Value: StatusQueued},
+			":updated":  &types.AttributeValueMemberS{Value: now},
+			":awaiting": &types.AttributeValueMemberS{Value: StatusAwaitingUpload},
+			":failed":   &types.AttributeValueMemberS{Value: StatusFailed},
 		},
 	})
 	if err != nil {
@@ -126,7 +129,9 @@ func (b *AWSBackend) DeleteLease(ctx context.Context, leaseID, accessToken strin
 	if err != nil {
 		return err
 	}
-	_, _ = b.s3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(b.bucket), Key: aws.String(lease.ObjectKey)})
+	if _, err = b.s3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(b.bucket), Key: aws.String(lease.ObjectKey)}); err != nil {
+		return fmt.Errorf("delete source lease: %w", err)
+	}
 	_, err = b.dynamo.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: aws.String(b.tableName), Key: leaseKey(leaseID)})
 	return err
 }
@@ -154,6 +159,13 @@ func (b *AWSBackend) authorizedLease(ctx context.Context, leaseID, accessToken s
 	actualHash := sha256.Sum256([]byte(accessToken))
 	if decodeErr != nil || len(expected) != len(actualHash) || subtle.ConstantTimeCompare(expected, actualHash[:]) != 1 {
 		return Lease{}, ErrUnauthorized
+	}
+	if lease.ResultJSON != "" {
+		var analysis Analysis
+		if err := json.Unmarshal([]byte(lease.ResultJSON), &analysis); err != nil {
+			return Lease{}, fmt.Errorf("decode lease analysis: %w", err)
+		}
+		lease.Result = &analysis
 	}
 	return lease, nil
 }

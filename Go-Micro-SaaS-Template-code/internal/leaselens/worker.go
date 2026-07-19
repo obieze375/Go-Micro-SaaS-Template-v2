@@ -66,6 +66,12 @@ func (w *Worker) process(ctx context.Context, leaseID string) error {
 	if err != nil {
 		return err
 	}
+	if lease.Status == StatusSucceeded {
+		return nil
+	}
+	if lease.Status == StatusFinalizing {
+		return w.finalize(ctx, lease)
+	}
 	if err := w.markProcessing(ctx, leaseID); err != nil {
 		return err
 	}
@@ -89,15 +95,19 @@ func (w *Worker) process(ctx context.Context, leaseID string) error {
 	if err != nil {
 		return err
 	}
-	if err := w.markSucceeded(ctx, leaseID, encoded); err != nil {
+	if err := w.markFinalizing(ctx, leaseID, encoded); err != nil {
 		return err
 	}
+	return w.finalize(ctx, lease)
+}
+
+func (w *Worker) finalize(ctx context.Context, lease Lease) error {
 	if w.deleteSources {
 		if _, err := w.s3.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(w.bucket), Key: aws.String(lease.ObjectKey)}); err != nil {
-			w.logger.Warn("could not delete source lease", "leaseId", leaseID, "error", err)
+			return fmt.Errorf("delete source lease: %w", err)
 		}
 	}
-	return nil
+	return w.markSucceeded(ctx, lease.LeaseID)
 }
 
 func (w *Worker) analyze(ctx context.Context, document []byte, contentType, state string) (Analysis, error) {
@@ -164,33 +174,48 @@ func (w *Worker) markProcessing(ctx context.Context, leaseID string) error {
 	}, map[string]dynamodbtypes.AttributeValue{
 		":status":  &dynamodbtypes.AttributeValueMemberS{Value: StatusProcessing},
 		":updated": &dynamodbtypes.AttributeValueMemberS{Value: w.now().UTC().Format(time.RFC3339)},
-	})
+		":queued":  &dynamodbtypes.AttributeValueMemberS{Value: StatusQueued},
+		":failed":  &dynamodbtypes.AttributeValueMemberS{Value: StatusFailed},
+	}, "attribute_exists(pk) AND (#status = :queued OR #status = :failed)")
 }
 
-func (w *Worker) markSucceeded(ctx context.Context, leaseID string, result json.RawMessage) error {
+func (w *Worker) markFinalizing(ctx context.Context, leaseID string, result json.RawMessage) error {
 	return w.update(ctx, leaseID, "SET #status = :status, #result = :result, updatedAt = :updated REMOVE #error", map[string]string{
 		"#status": "status", "#result": "result", "#error": "error",
 	}, map[string]dynamodbtypes.AttributeValue{
-		":status":  &dynamodbtypes.AttributeValueMemberS{Value: StatusSucceeded},
-		":result":  &dynamodbtypes.AttributeValueMemberS{Value: string(result)},
-		":updated": &dynamodbtypes.AttributeValueMemberS{Value: w.now().UTC().Format(time.RFC3339)},
-	})
+		":status":     &dynamodbtypes.AttributeValueMemberS{Value: StatusFinalizing},
+		":result":     &dynamodbtypes.AttributeValueMemberS{Value: string(result)},
+		":updated":    &dynamodbtypes.AttributeValueMemberS{Value: w.now().UTC().Format(time.RFC3339)},
+		":processing": &dynamodbtypes.AttributeValueMemberS{Value: StatusProcessing},
+	}, "attribute_exists(pk) AND #status = :processing")
+}
+
+func (w *Worker) markSucceeded(ctx context.Context, leaseID string) error {
+	return w.update(ctx, leaseID, "SET #status = :status, updatedAt = :updated REMOVE #error", map[string]string{
+		"#status": "status", "#error": "error",
+	}, map[string]dynamodbtypes.AttributeValue{
+		":status":     &dynamodbtypes.AttributeValueMemberS{Value: StatusSucceeded},
+		":updated":    &dynamodbtypes.AttributeValueMemberS{Value: w.now().UTC().Format(time.RFC3339)},
+		":finalizing": &dynamodbtypes.AttributeValueMemberS{Value: StatusFinalizing},
+	}, "attribute_exists(pk) AND #status = :finalizing")
 }
 
 func (w *Worker) markFailed(ctx context.Context, leaseID, message string) error {
 	return w.update(ctx, leaseID, "SET #status = :status, #error = :error, updatedAt = :updated", map[string]string{
 		"#status": "status", "#error": "error",
 	}, map[string]dynamodbtypes.AttributeValue{
-		":status":  &dynamodbtypes.AttributeValueMemberS{Value: StatusFailed},
-		":error":   &dynamodbtypes.AttributeValueMemberS{Value: message},
-		":updated": &dynamodbtypes.AttributeValueMemberS{Value: w.now().UTC().Format(time.RFC3339)},
-	})
+		":status":     &dynamodbtypes.AttributeValueMemberS{Value: StatusFailed},
+		":error":      &dynamodbtypes.AttributeValueMemberS{Value: message},
+		":updated":    &dynamodbtypes.AttributeValueMemberS{Value: w.now().UTC().Format(time.RFC3339)},
+		":succeeded":  &dynamodbtypes.AttributeValueMemberS{Value: StatusSucceeded},
+		":finalizing": &dynamodbtypes.AttributeValueMemberS{Value: StatusFinalizing},
+	}, "attribute_exists(pk) AND #status <> :succeeded AND #status <> :finalizing")
 }
 
-func (w *Worker) update(ctx context.Context, leaseID, expression string, names map[string]string, values map[string]dynamodbtypes.AttributeValue) error {
+func (w *Worker) update(ctx context.Context, leaseID, expression string, names map[string]string, values map[string]dynamodbtypes.AttributeValue, condition string) error {
 	_, err := w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName: aws.String(w.tableName), Key: leaseKey(leaseID), UpdateExpression: aws.String(expression),
-		ExpressionAttributeNames: names, ExpressionAttributeValues: values,
+		ConditionExpression: aws.String(condition), ExpressionAttributeNames: names, ExpressionAttributeValues: values,
 	})
 	return err
 }

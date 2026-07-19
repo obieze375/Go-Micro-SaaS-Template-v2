@@ -89,7 +89,7 @@ resource "aws_s3_bucket" "app_data" {
 resource "aws_s3_bucket_versioning" "app_data" {
   bucket = aws_s3_bucket.app_data.id
   versioning_configuration {
-    status = "Enabled"
+    status = "Suspended"
   }
 }
 

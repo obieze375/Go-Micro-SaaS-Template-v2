@@ -306,30 +306,31 @@ resource "aws_lambda_function" "api" {
 }
 
 resource "aws_lambda_function" "worker" {
-  function_name = local.worker_lambda_name
-  role          = aws_iam_role.worker_lambda.arn
-  handler       = "bootstrap"
-  runtime       = "provided.al2023"
-  architectures = ["arm64"]
-  timeout       = var.worker_timeout
-  memory_size   = var.worker_memory_size
+  function_name                  = local.worker_lambda_name
+  role                           = aws_iam_role.worker_lambda.arn
+  handler                        = "bootstrap"
+  runtime                        = "provided.al2023"
+  architectures                  = ["arm64"]
+  timeout                        = var.worker_timeout
+  memory_size                    = var.worker_memory_size
+  reserved_concurrent_executions = var.worker_reserved_concurrency
 
   filename         = data.archive_file.worker_lambda_zip.output_path
   source_code_hash = data.archive_file.worker_lambda_zip.output_base64sha256
 
   environment {
     variables = {
-      MAIN_TABLE_NAME            = aws_dynamodb_table.work_items.name
-      APP_DATA_BUCKET            = aws_s3_bucket.app_data.id
-      TASK_QUEUE_URL             = aws_sqs_queue.work_queue.id
-      BEDROCK_MODEL_ID           = var.bedrock_model_id
+      MAIN_TABLE_NAME              = aws_dynamodb_table.work_items.name
+      APP_DATA_BUCKET              = aws_s3_bucket.app_data.id
+      TASK_QUEUE_URL               = aws_sqs_queue.work_queue.id
+      BEDROCK_MODEL_ID             = var.bedrock_model_id
       DELETE_SOURCE_AFTER_ANALYSIS = tostring(var.delete_source_after_analysis)
-      SES_IDENTITY               = var.ses_identity == null ? "" : var.ses_identity
-      SES_FROM_EMAIL             = var.notifications_sender_email == null ? "" : var.notifications_sender_email
-      TEMPLATE_RESULT_MESSAGE    = var.template_result_message
-      WORKER_BATCH_LIMIT         = tostring(var.worker_batch_limit)
-      DEFAULT_WORKER_CONCURRENCY = tostring(var.default_worker_concurrency)
-      WORKER_RESULT_TTL_DAYS     = tostring(var.worker_result_ttl_days)
+      SES_IDENTITY                 = var.ses_identity == null ? "" : var.ses_identity
+      SES_FROM_EMAIL               = var.notifications_sender_email == null ? "" : var.notifications_sender_email
+      TEMPLATE_RESULT_MESSAGE      = var.template_result_message
+      WORKER_BATCH_LIMIT           = tostring(var.worker_batch_limit)
+      DEFAULT_WORKER_CONCURRENCY   = tostring(var.default_worker_concurrency)
+      WORKER_RESULT_TTL_DAYS       = tostring(var.worker_result_ttl_days)
     }
   }
 
@@ -348,6 +349,7 @@ resource "aws_lambda_event_source_mapping" "worker_tasks" {
   function_name                      = aws_lambda_function.worker.arn
   batch_size                         = var.worker_event_batch_size
   maximum_batching_window_in_seconds = 5
+  function_response_types            = ["ReportBatchItemFailures"]
   enabled                            = true
 }
 
