@@ -12,16 +12,14 @@ locals {
 
 data "archive_file" "api_lambda_zip" {
   type        = "zip"
-  source_dir  = "${path.module}/../lambda/api"
+  source_file = "${path.module}/../lambda/api/bootstrap"
   output_path = "${path.module}/.api-lambda.zip"
-  excludes    = ["index.test.mjs"]
 }
 
 data "archive_file" "worker_lambda_zip" {
   type        = "zip"
-  source_dir  = "${path.module}/../lambda/worker"
+  source_file = "${path.module}/../lambda/worker/bootstrap"
   output_path = "${path.module}/.worker-lambda.zip"
-  excludes    = ["index.test.mjs"]
 }
 
 data "aws_iam_policy_document" "lambda_assume_role" {
@@ -80,6 +78,7 @@ data "aws_iam_policy_document" "api_access" {
       "dynamodb:GetItem",
       "dynamodb:PutItem",
       "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
       "dynamodb:Query"
     ]
     resources = [
@@ -187,6 +186,23 @@ data "aws_iam_policy_document" "worker_access" {
     resources = [aws_sqs_queue.work_queue.arn]
   }
 
+  statement {
+    sid = "LeaseDocuments"
+    actions = [
+      "s3:GetObject",
+      "s3:DeleteObject"
+    ]
+    resources = ["${aws_s3_bucket.app_data.arn}/leases/*"]
+  }
+
+  statement {
+    sid = "AnalyzeWithBedrock"
+    actions = [
+      "bedrock:InvokeModel"
+    ]
+    resources = var.bedrock_model_resource_arns
+  }
+
   dynamic "statement" {
     for_each = local.ses_identity_arn == null ? [] : [local.ses_identity_arn]
     content {
@@ -260,8 +276,8 @@ resource "aws_cloudwatch_log_group" "worker_lambda" {
 resource "aws_lambda_function" "api" {
   function_name = local.api_lambda_name
   role          = aws_iam_role.api_lambda.arn
-  handler       = "index.handler"
-  runtime       = "nodejs20.x"
+  handler       = "bootstrap"
+  runtime       = "provided.al2023"
   architectures = ["arm64"]
   timeout       = var.api_timeout
   memory_size   = var.api_memory_size
@@ -274,6 +290,7 @@ resource "aws_lambda_function" "api" {
       MAIN_TABLE_NAME       = aws_dynamodb_table.work_items.name
       TASK_QUEUE_URL        = aws_sqs_queue.work_queue.id
       APP_DATA_BUCKET       = aws_s3_bucket.app_data.id
+      LEASE_RETENTION_DAYS  = tostring(var.lease_retention_days)
       COGNITO_USER_POOL_ID  = var.enable_cognito ? aws_cognito_user_pool.auth[0].id : ""
       COGNITO_APP_CLIENT_ID = var.enable_cognito ? aws_cognito_user_pool_client.spa[0].id : ""
     }
@@ -291,8 +308,8 @@ resource "aws_lambda_function" "api" {
 resource "aws_lambda_function" "worker" {
   function_name = local.worker_lambda_name
   role          = aws_iam_role.worker_lambda.arn
-  handler       = "index.handler"
-  runtime       = "nodejs20.x"
+  handler       = "bootstrap"
+  runtime       = "provided.al2023"
   architectures = ["arm64"]
   timeout       = var.worker_timeout
   memory_size   = var.worker_memory_size
@@ -303,7 +320,10 @@ resource "aws_lambda_function" "worker" {
   environment {
     variables = {
       MAIN_TABLE_NAME            = aws_dynamodb_table.work_items.name
+      APP_DATA_BUCKET            = aws_s3_bucket.app_data.id
       TASK_QUEUE_URL             = aws_sqs_queue.work_queue.id
+      BEDROCK_MODEL_ID           = var.bedrock_model_id
+      DELETE_SOURCE_AFTER_ANALYSIS = tostring(var.delete_source_after_analysis)
       SES_IDENTITY               = var.ses_identity == null ? "" : var.ses_identity
       SES_FROM_EMAIL             = var.notifications_sender_email == null ? "" : var.notifications_sender_email
       TEMPLATE_RESULT_MESSAGE    = var.template_result_message

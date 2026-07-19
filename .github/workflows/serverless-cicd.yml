@@ -3,11 +3,13 @@ name: Serverless CI/CD
 on:
   pull_request:
     paths:
+      - "Go-Micro-SaaS-Template-code/**"
       - "Micro-SaaS-Terraform-Infra-Template/**"
       - ".github/workflows/serverless-cicd.yml"
   push:
     branches: [main]
     paths:
+      - "Go-Micro-SaaS-Template-code/**"
       - "Micro-SaaS-Terraform-Infra-Template/**"
       - ".github/workflows/serverless-cicd.yml"
   workflow_dispatch:
@@ -33,6 +35,8 @@ concurrency:
 
 env:
   APP_DIR: Micro-SaaS-Terraform-Infra-Template
+  GO_APP_DIR: Go-Micro-SaaS-Template-code
+  GO_VERSION: "1.24.0"
   NODE_VERSION: "20"
   TERRAFORM_VERSION: "1.10.5"
   TF_IN_AUTOMATION: "true"
@@ -48,26 +52,27 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: |
-            Micro-SaaS-Terraform-Infra-Template/infra/lambda/api/package-lock.json
-            Micro-SaaS-Terraform-Infra-Template/infra/lambda/worker/package-lock.json
-            Micro-SaaS-Terraform-Infra-Template/frontend/package-lock.json
+          cache-dependency-path: Micro-SaaS-Terraform-Infra-Template/frontend/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: Go-Micro-SaaS-Template-code/go.sum
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
 
-      - name: Install and test API Lambda
-        working-directory: ${{ env.APP_DIR }}/infra/lambda/api
+      - name: Test Go application
+        working-directory: ${{ env.GO_APP_DIR }}
         run: |
           set -o pipefail
-          npm ci
-          npm test 2>&1 | tee api-test.log
-      - name: Install and test worker Lambda
-        working-directory: ${{ env.APP_DIR }}/infra/lambda/worker
+          go test ./... 2>&1 | tee go-test.log
+      - name: Build Go Lambda functions
+        working-directory: ${{ env.GO_APP_DIR }}
         run: |
-          set -o pipefail
-          npm ci
-          npm test 2>&1 | tee worker-test.log
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc -trimpath \
+            -o ../${APP_DIR}/infra/lambda/api/bootstrap ./cmd/leaselens-api
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc -trimpath \
+            -o ../${APP_DIR}/infra/lambda/worker/bootstrap ./cmd/leaselens-worker
       - name: Test and build frontend
         working-directory: ${{ env.APP_DIR }}/frontend
         env:
@@ -98,8 +103,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
           path: |
-            Micro-SaaS-Terraform-Infra-Template/infra/lambda/api/api-test.log
-            Micro-SaaS-Terraform-Infra-Template/infra/lambda/worker/worker-test.log
+            Go-Micro-SaaS-Template-code/go-test.log
             Micro-SaaS-Terraform-Infra-Template/frontend/frontend-test.log
             Micro-SaaS-Terraform-Infra-Template/frontend/dist/
 
@@ -127,6 +131,17 @@ jobs:
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: Go-Micro-SaaS-Template-code/go.sum
+      - name: Build Go Lambda functions
+        working-directory: ${{ env.GO_APP_DIR }}
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc -trimpath \
+            -o ../${APP_DIR}/infra/lambda/api/bootstrap ./cmd/leaselens-api
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc -trimpath \
+            -o ../${APP_DIR}/infra/lambda/worker/bootstrap ./cmd/leaselens-worker
       - name: Configure AWS through OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
@@ -180,6 +195,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: Go-Micro-SaaS-Template-code/go.sum
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TERRAFORM_VERSION }}
@@ -188,11 +207,13 @@ jobs:
         with:
           role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
-      - name: Install Lambda production dependencies
-        working-directory: ${{ env.APP_DIR }}
+      - name: Build Go Lambda functions
+        working-directory: ${{ env.GO_APP_DIR }}
         run: |
-          npm ci --omit=dev --prefix infra/lambda/api
-          npm ci --omit=dev --prefix infra/lambda/worker
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc -trimpath \
+            -o ../${APP_DIR}/infra/lambda/api/bootstrap ./cmd/leaselens-api
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc -trimpath \
+            -o ../${APP_DIR}/infra/lambda/worker/bootstrap ./cmd/leaselens-worker
       - name: Plan infrastructure
         working-directory: ${{ env.APP_DIR }}/infra/terraform
         run: |

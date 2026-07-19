@@ -6,6 +6,7 @@
 *.tfplan.*
 *.plan
 infra/terraform/.*-lambda.zip
+infra/lambda/*/bootstrap
 infra/terraform/environments/*.backend.hcl
 infra/terraform/environments/*.tfvars
 !infra/terraform/environments/*.example
