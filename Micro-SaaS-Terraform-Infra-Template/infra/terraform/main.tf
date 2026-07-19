@@ -89,7 +89,42 @@ resource "aws_s3_bucket" "app_data" {
 resource "aws_s3_bucket_versioning" "app_data" {
   bucket = aws_s3_bucket.app_data.id
   versioning_configuration {
+    status = "Suspended"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "app_data" {
+  bucket = aws_s3_bucket.app_data.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "app_data" {
+  bucket = aws_s3_bucket.app_data.id
+
+  rule {
+    id     = "expire-private-lease-documents"
     status = "Enabled"
+
+    filter {
+      prefix = "leases/"
+    }
+
+    expiration {
+      days = var.lease_source_retention_days
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.lease_source_retention_days
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
+    }
   }
 }
 
@@ -363,8 +398,8 @@ resource "aws_apigatewayv2_api" "http" {
   protocol_type = "HTTP"
 
   cors_configuration {
-    allow_headers  = ["authorization", "content-type", "x-requested-with"]
-    allow_methods  = ["GET", "POST", "OPTIONS"]
+    allow_headers  = ["authorization", "content-type", "x-lease-token", "x-requested-with"]
+    allow_methods  = ["DELETE", "GET", "POST", "OPTIONS"]
     allow_origins  = var.cors_allowed_origins
     expose_headers = ["content-type", "x-amzn-requestid"]
     max_age        = 3600
@@ -437,18 +472,36 @@ resource "aws_apigatewayv2_route" "health" {
   target    = "integrations/${aws_apigatewayv2_integration.api_lambda.id}"
 }
 
-resource "aws_apigatewayv2_route" "create_task" {
+resource "aws_apigatewayv2_route" "create_upload" {
   api_id    = aws_apigatewayv2_api.http.id
-  route_key = "POST /tasks"
+  route_key = "POST /leases/uploads"
   target    = "integrations/${aws_apigatewayv2_integration.api_lambda.id}"
 
   authorization_type = var.enable_cognito ? "JWT" : "NONE"
   authorizer_id      = var.enable_cognito ? aws_apigatewayv2_authorizer.cognito[0].id : null
 }
 
-resource "aws_apigatewayv2_route" "get_task" {
+resource "aws_apigatewayv2_route" "queue_analysis" {
   api_id    = aws_apigatewayv2_api.http.id
-  route_key = "GET /tasks/{taskId}"
+  route_key = "POST /leases/{leaseId}/analysis"
+  target    = "integrations/${aws_apigatewayv2_integration.api_lambda.id}"
+
+  authorization_type = var.enable_cognito ? "JWT" : "NONE"
+  authorizer_id      = var.enable_cognito ? aws_apigatewayv2_authorizer.cognito[0].id : null
+}
+
+resource "aws_apigatewayv2_route" "get_lease" {
+  api_id    = aws_apigatewayv2_api.http.id
+  route_key = "GET /leases/{leaseId}"
+  target    = "integrations/${aws_apigatewayv2_integration.api_lambda.id}"
+
+  authorization_type = var.enable_cognito ? "JWT" : "NONE"
+  authorizer_id      = var.enable_cognito ? aws_apigatewayv2_authorizer.cognito[0].id : null
+}
+
+resource "aws_apigatewayv2_route" "delete_lease" {
+  api_id    = aws_apigatewayv2_api.http.id
+  route_key = "DELETE /leases/{leaseId}"
   target    = "integrations/${aws_apigatewayv2_integration.api_lambda.id}"
 
   authorization_type = var.enable_cognito ? "JWT" : "NONE"

@@ -7,7 +7,7 @@ variable "aws_region" {
 variable "project_name" {
   description = "Project name used in resource naming."
   type        = string
-  default     = "serverless-template"
+  default     = "leaselens"
 }
 
 variable "environment" {
@@ -75,13 +75,13 @@ variable "api_timeout" {
 variable "worker_memory_size" {
   description = "Memory size for worker Lambda."
   type        = number
-  default     = 256
+  default     = 1024
 }
 
 variable "worker_timeout" {
   description = "Timeout (seconds) for worker Lambda."
   type        = number
-  default     = 60
+  default     = 120
 }
 
 variable "queue_visibility_timeout_seconds" {
@@ -104,13 +104,13 @@ variable "queue_message_retention_seconds" {
 variable "api_throttling_burst_limit" {
   description = "API Gateway default route burst throttling limit."
   type        = number
-  default     = 50
+  default     = 20
 }
 
 variable "api_throttling_rate_limit" {
   description = "API Gateway default route steady-state throttling rate limit."
   type        = number
-  default     = 100
+  default     = 10
 }
 
 variable "worker_batch_limit" {
@@ -128,13 +128,59 @@ variable "default_worker_concurrency" {
 variable "worker_event_batch_size" {
   description = "SQS event source mapping batch size for the worker Lambda."
   type        = number
-  default     = 5
+  default     = 1
+}
+
+variable "worker_reserved_concurrency" {
+  description = "Maximum concurrent analysis workers, limiting model spend."
+  type        = number
+  default     = 2
 }
 
 variable "worker_result_ttl_days" {
   description = "Number of days before worker results expire via DynamoDB TTL."
   type        = number
   default     = 14
+}
+
+variable "lease_retention_days" {
+  description = "Days to retain analysis metadata and results in DynamoDB."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.lease_retention_days >= 1 && var.lease_retention_days <= 30
+    error_message = "lease_retention_days must be between 1 and 30."
+  }
+}
+
+variable "lease_source_retention_days" {
+  description = "Maximum days S3 keeps current or previous lease document versions."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.lease_source_retention_days >= 1 && var.lease_source_retention_days <= 7
+    error_message = "lease_source_retention_days must be between 1 and 7."
+  }
+}
+
+variable "delete_source_after_analysis" {
+  description = "Delete uploaded lease documents immediately after successful analysis."
+  type        = bool
+  default     = true
+}
+
+variable "bedrock_model_id" {
+  description = "Bedrock Converse-compatible model or inference profile ID."
+  type        = string
+  default     = "amazon.nova-lite-v1:0"
+}
+
+variable "bedrock_model_resource_arns" {
+  description = "Bedrock model and inference-profile ARNs the worker may invoke. Narrow this from '*' in production."
+  type        = list(string)
+  default     = ["*"]
 }
 
 variable "ses_identity" {

@@ -1,19 +1,24 @@
 aws_region   = "us-east-1"
-project_name = "micro-saas"
+project_name = "leaselens"
 environment  = "production"
 
 enable_cognito                = false
 frontend_bucket_force_destroy = false
 assets_bucket_force_destroy   = false
 
-# Replace with the deployed frontend domain before production use.
-cors_allowed_origins        = ["https://example.com"]
-assets_cors_allowed_origins = ["https://example.com"]
+# Replace "*" with the deployed frontend domain after the first deployment.
+cors_allowed_origins        = ["*"]
+assets_cors_allowed_origins = ["*"]
+
+bedrock_model_id             = "amazon.nova-lite-v1:0"
+lease_retention_days         = 1
+lease_source_retention_days  = 1
+delete_source_after_analysis = true
 
 api_log_retention_days    = 90
 lambda_log_retention_days = 90
 
 tags = {
   Environment = "production"
-  Service     = "micro-saas"
+  Service     = "leaselens"
 }

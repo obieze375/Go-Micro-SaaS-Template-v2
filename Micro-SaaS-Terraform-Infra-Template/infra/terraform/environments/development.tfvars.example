@@ -1,15 +1,19 @@
 aws_region   = "us-east-1"
-project_name = "micro-saas"
+project_name = "leaselens"
 environment  = "development"
 
 enable_cognito               = false
 frontend_bucket_force_destroy = false
 assets_bucket_force_destroy   = false
 
-cors_allowed_origins        = ["https://example.com"]
-assets_cors_allowed_origins = ["https://example.com"]
+cors_allowed_origins        = ["*"]
+assets_cors_allowed_origins = ["*"]
+
+bedrock_model_id            = "amazon.nova-lite-v1:0"
+lease_retention_days        = 1
+lease_source_retention_days = 1
 
 tags = {
   Environment = "development"
-  Service     = "micro-saas"
+  Service     = "leaselens"
 }

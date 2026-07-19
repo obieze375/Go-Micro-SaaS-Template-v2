@@ -64,36 +64,36 @@ try {
   console.log("Health check passed");
 
   if (authEnabled) {
-    console.log("AUTH_ENABLED=true; authenticated task lifecycle is skipped");
+    console.log("AUTH_ENABLED=true; authenticated lease lifecycle is skipped");
     process.exit(0);
   }
 
-  const created = await retry("task creation", () =>
-    request("/tasks", {
+  const created = await retry("lease upload creation", () =>
+    request("/leases/uploads", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ source: "deployment-smoke-test" }),
+      body: JSON.stringify({
+        filename: "smoke-test.txt",
+        contentType: "text/plain",
+        state: "CA",
+      }),
     }),
   );
-  if (!created.taskId || created.status !== "QUEUED") {
-    throw new Error(
-      "task creation response was missing taskId or QUEUED status",
-    );
+  if (!created.leaseId || !created.accessToken || !created.uploadUrl) {
+    throw new Error("lease upload response was incomplete");
   }
 
-  const completed = await retry("task completion", async () => {
-    const result = await request(
-      `/tasks/${encodeURIComponent(created.taskId)}`,
-    );
-    if (result.task?.status === "FAILED") {
-      throw new Error(`task failed: ${JSON.stringify(result.task.result)}`);
-    }
-    if (result.task?.status !== "SUCCEEDED") {
-      throw new Error(`task is ${result.task?.status || "unknown"}`);
-    }
-    return result.task;
+  const lease = await request(`/leases/${encodeURIComponent(created.leaseId)}`, {
+    headers: { "x-lease-token": created.accessToken },
   });
-  console.log(`Task lifecycle passed for ${completed.taskId}`);
+  if (lease.status !== "AWAITING_UPLOAD") {
+    throw new Error(`unexpected lease status ${lease.status}`);
+  }
+  await request(`/leases/${encodeURIComponent(created.leaseId)}`, {
+    method: "DELETE",
+    headers: { "x-lease-token": created.accessToken },
+  });
+  console.log(`Lease API lifecycle passed for ${created.leaseId}`);
 } catch (error) {
   console.error(`Smoke test failed: ${error.message}`);
   process.exit(1);

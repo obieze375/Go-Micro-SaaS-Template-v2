@@ -1,15 +1,15 @@
 # Micro-SaaS serverless Terraform template
 
-Production-oriented AWS infrastructure and CI/CD for two Node.js 20 Lambda
-functions, API Gateway, SQS, DynamoDB, a private S3-hosted static frontend, and
-CloudFront. The project does not contain or build Go.
+Production-oriented AWS infrastructure and CI/CD for the LeaseLens Go Lambda
+API and worker, API Gateway, SQS, DynamoDB, a private S3-hosted static frontend,
+Amazon Bedrock, and CloudFront.
 
 ![Infrastructure overview](infra.png)
 
 ## Prerequisites
 
 - Terraform 1.10+ (native S3 `use_lockfile` state locking is used)
-- Node.js 20, npm, AWS CLI v2, and an AWS account
+- Go 1.24, Node.js 20, npm, AWS CLI v2, and an AWS account with Bedrock model access
 - Local AWS credentials for manual deployment, or GitHub OIDC roles for CI/CD
 
 ## One-time remote-state bootstrap
@@ -46,10 +46,15 @@ required.
 ## Local build, test, plan, and deploy
 
 ```bash
-npm ci --prefix infra/lambda/api
-npm test --prefix infra/lambda/api
-npm ci --prefix infra/lambda/worker
-npm test --prefix infra/lambda/worker
+cd ../Go-Micro-SaaS-Template-code
+go test ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc \
+  -o ../Micro-SaaS-Terraform-Infra-Template/infra/lambda/api/bootstrap \
+  ./cmd/leaselens-api
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags lambda.norpc \
+  -o ../Micro-SaaS-Terraform-Infra-Template/infra/lambda/worker/bootstrap \
+  ./cmd/leaselens-worker
+cd ../Micro-SaaS-Terraform-Infra-Template
 npm ci --prefix frontend
 API_ENDPOINT=https://api.example.test npm run check --prefix frontend
 
@@ -78,8 +83,9 @@ aws cloudfront create-invalidation \
 
 The committed tfvars examples are safe templates, not credentials. Copy them to
 ignored files for customization. Both keep bucket `force_destroy` false;
-production also defaults to longer log retention. Replace example CORS origins.
-Enabling Cognito protects task routes; `/health` remains public.
+production also defaults to longer log retention. Replace wildcard CORS origins
+after the first deployment and restrict `bedrock_model_resource_arns`.
+Enabling Cognito protects lease routes; `/health` remains public.
 
 ## GitHub Actions setup
 
@@ -144,9 +150,9 @@ Access Analyzer and CloudTrail to tighten the initial policy.
 
 ## Pipeline behavior
 
-- Every pull request runs `npm ci`, tests both Lambda packages without live AWS
-  calls, tests/builds the dependency-free frontend, checks Terraform formatting,
-  and validates both Terraform roots.
+- Every pull request tests the Go application, builds both ARM64 Lambda
+  binaries, tests/builds the dependency-free frontend, checks Terraform
+  formatting, and validates both Terraform roots.
 - Trusted PRs plan development and production through separate OIDC plan roles.
   Plans skip cleanly during initial setup until all plan-role and state-bucket
   variables listed above exist. Readable plan output, logs, and frontend output
@@ -154,15 +160,15 @@ Access Analyzer and CloudTrail to tighten the initial policy.
 - A push/merge to `main` deploys production. Manual workflow dispatch deploys
   development or production. Production always uses the literal GitHub
   `production` environment.
-- Deployment installs production Lambda dependencies, creates and applies a
-  fresh saved plan, builds with Terraform's `api_endpoint`, syncs S3, waits for
-  CloudFront invalidation, and runs smoke tests.
+- Deployment builds the Go Lambda binaries, creates and applies a fresh saved
+  plan, builds with Terraform's `api_endpoint`, syncs S3, waits for CloudFront
+  invalidation, and runs smoke tests.
 - Deployment evidence is retained 30 days. Environment concurrency prevents
   overlapping applies; only superseded PR runs are cancelled.
 
-The smoke test retries `/health`, then—when auth is disabled—creates a task and
-polls until the worker reports `SUCCEEDED`. It has bounded request/overall
-timeouts and exits nonzero on failure:
+The smoke test retries `/health`, then—when auth is disabled—creates, reads, and
+deletes an upload record without sending lease content or invoking a paid model.
+It has bounded request/overall timeouts and exits nonzero on failure:
 
 ```bash
 API_ENDPOINT=https://example.execute-api.us-east-1.amazonaws.com \
@@ -194,9 +200,9 @@ intentional out-of-band resources before apply.
 | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Plan    | PR jobs generate development and production plans using remote state and OIDC.                                               |
 | Code    | Pull requests trigger checks; branch protection can require them before merge.                                               |
-| Build   | `npm ci` creates Lambda dependency trees and frontend build creates `dist` with the endpoint.                                |
-| Test    | Built-in Node tests exercise API/worker logic with fake AWS clients; frontend tests verify injection.                        |
+| Build   | Go produces ARM64 Lambda bootstraps and the frontend build creates `dist` with the endpoint.                                 |
+| Test    | Go tests exercise lease API and response parsing; frontend tests verify endpoint injection.                                 |
 | Release | Commit SHA, readable plan output, build output, and logs are retained as artifacts; sensitive binary plans are not uploaded. |
 | Deploy  | Environment-gated jobs apply Terraform, sync S3, and invalidate CloudFront without static keys.                              |
 | Operate | Concurrency, state locking/versioning, bounded jobs, rollback guidance, and dispatch support operations.                     |
-| Monitor | Post-deploy health/task lifecycle checks fail bad deployments; CloudWatch signals are documented.                            |
+| Monitor | Post-deploy health/lease API lifecycle checks fail bad deployments; CloudWatch signals are documented.                       |

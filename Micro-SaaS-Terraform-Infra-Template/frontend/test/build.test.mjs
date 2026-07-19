@@ -25,5 +25,6 @@ test("build injects the API endpoint and copies static assets", async () => {
   const html = await readFile(path.join(root, "index.html"), "utf8");
   assert.match(config, /"https:\/\/api\.example\.test"/);
   assert.doesNotMatch(config, /__API_ENDPOINT__/);
-  assert.match(html, /Serverless task runner/);
+  assert.match(html, /Understand your lease/);
+  assert.match(html, /deleted after analysis/);
 });
