@@ -1,7 +1,4 @@
-import {
-  DynamoDBClient,
-  UpdateItemCommand,
-} from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, UpdateItemCommand } from "@aws-sdk/client-dynamodb";
 
 const ddb = new DynamoDBClient({});
 
@@ -20,13 +17,13 @@ function toNumberAttr(value) {
   return { N: String(value) };
 }
 
-async function markFailed(taskId, now, reason) {
-  if (!MAIN_TABLE_NAME || !taskId) {
+async function markFailed(client, tableName, taskId, now, reason) {
+  if (!tableName || !taskId) {
     return;
   }
-  await ddb.send(
+  await client.send(
     new UpdateItemCommand({
-      TableName: MAIN_TABLE_NAME,
+      TableName: tableName,
       Key: {
         [TABLE_PARTITION_KEY]: toStringAttr(`TASK#${taskId}`),
         [TABLE_SORT_KEY]: toStringAttr(`TASK#${taskId}`),
@@ -43,73 +40,90 @@ async function markFailed(taskId, now, reason) {
         ":updatedAt": toStringAttr(now),
         ":result": toStringAttr(JSON.stringify({ error: reason })),
       },
-    })
+    }),
   );
 }
 
-export const handler = async (event) => {
-  const records = event.Records || [];
-  const ttlDays = Number.parseInt(WORKER_RESULT_TTL_DAYS, 10);
+export function createHandler({
+  dynamodbClient = ddb,
+  now = () => new Date(),
+  mainTableName = MAIN_TABLE_NAME,
+  resultTtlDays = WORKER_RESULT_TTL_DAYS,
+} = {}) {
+  return async function workerHandler(event) {
+    const records = event.Records || [];
+    const ttlDays = Number.parseInt(resultTtlDays, 10);
 
-  for (const record of records) {
-    let payload = {};
-    try {
-      payload = JSON.parse(record.body || "{}");
-    } catch {
-      payload = {};
+    for (const record of records) {
+      let payload = {};
+      try {
+        payload = JSON.parse(record.body || "{}");
+      } catch {
+        payload = {};
+      }
+
+      const {
+        taskId,
+        requestedBy = "system",
+        input = {},
+        metadata = {},
+      } = payload;
+
+      if (!taskId || !mainTableName) {
+        continue;
+      }
+
+      const timestamp = now().toISOString();
+      const summary = {
+        message: "Base worker processed queued task.",
+        taskId,
+        processedAt: timestamp,
+        requestedBy,
+        input,
+        metadata,
+        queueMessageId: record.messageId || null,
+      };
+
+      try {
+        await dynamodbClient.send(
+          new UpdateItemCommand({
+            TableName: mainTableName,
+            Key: {
+              [TABLE_PARTITION_KEY]: toStringAttr(`TASK#${taskId}`),
+              [TABLE_SORT_KEY]: toStringAttr(`TASK#${taskId}`),
+            },
+            UpdateExpression:
+              "SET #status = :status, #updatedAt = :updatedAt, #result = :result, #completedAt = :completedAt, #ttl = :ttl",
+            ExpressionAttributeNames: {
+              "#status": "status",
+              "#updatedAt": "updatedAt",
+              "#result": "result",
+              "#completedAt": "completedAt",
+              "#ttl": "expiresAt",
+            },
+            ExpressionAttributeValues: {
+              ":status": toStringAttr("SUCCEEDED"),
+              ":updatedAt": toStringAttr(timestamp),
+              ":result": toStringAttr(JSON.stringify(summary)),
+              ":completedAt": toStringAttr(timestamp),
+              ":ttl": toNumberAttr(
+                Math.floor(Date.now() / 1000) + ttlDays * 24 * 60 * 60,
+              ),
+            },
+          }),
+        );
+      } catch (error) {
+        await markFailed(
+          dynamodbClient,
+          mainTableName,
+          taskId,
+          timestamp,
+          error?.message || "Worker update failed",
+        );
+        throw error;
+      }
     }
+  };
+}
 
-    const {
-      taskId,
-      requestedBy = "system",
-      input = {},
-      metadata = {},
-    } = payload;
-
-    if (!taskId || !MAIN_TABLE_NAME) {
-      continue;
-    }
-
-    const now = new Date().toISOString();
-    const summary = {
-      message: "Base worker processed queued task.",
-      taskId,
-      processedAt: now,
-      requestedBy,
-      input,
-      metadata,
-      queueMessageId: record.messageId || null,
-    };
-
-    try {
-      await ddb.send(
-        new UpdateItemCommand({
-          TableName: MAIN_TABLE_NAME,
-          Key: {
-            [TABLE_PARTITION_KEY]: toStringAttr(`TASK#${taskId}`),
-            [TABLE_SORT_KEY]: toStringAttr(`TASK#${taskId}`),
-          },
-          UpdateExpression:
-            "SET #status = :status, #updatedAt = :updatedAt, #result = :result, #completedAt = :completedAt, #ttl = :ttl",
-          ExpressionAttributeNames: {
-            "#status": "status",
-            "#updatedAt": "updatedAt",
-            "#result": "result",
-            "#completedAt": "completedAt",
-            "#ttl": "expiresAt",
-          },
-          ExpressionAttributeValues: {
-            ":status": toStringAttr("SUCCEEDED"),
-            ":updatedAt": toStringAttr(now),
-            ":result": toStringAttr(JSON.stringify(summary)),
-            ":completedAt": toStringAttr(now),
-            ":ttl": toNumberAttr(Math.floor(Date.now() / 1000) + ttlDays * 24 * 60 * 60),
-          },
-        })
-      );
-    } catch (error) {
-      await markFailed(taskId, now, error?.message || "Worker update failed");
-      throw error;
-    }
-  }
-};
+export const handler = createHandler();

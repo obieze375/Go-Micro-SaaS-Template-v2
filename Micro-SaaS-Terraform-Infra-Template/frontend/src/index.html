@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Serverless task runner</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Serverless task runner</h1>
+      <p id="status">Checking API health…</p>
+      <form id="task-form">
+        <label for="task-input">Task message</label>
+        <input id="task-input" name="message" required />
+        <button type="submit">Queue task</button>
+      </form>
+      <pre id="result" aria-live="polite"></pre>
+    </main>
+    <script src="config.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

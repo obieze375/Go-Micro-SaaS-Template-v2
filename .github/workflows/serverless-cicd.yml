@@ -1,0 +1,235 @@
+name: Serverless CI/CD
+
+on:
+  pull_request:
+    paths:
+      - "Micro-SaaS-Terraform-Infra-Template/**"
+      - ".github/workflows/serverless-cicd.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Micro-SaaS-Terraform-Infra-Template/**"
+      - ".github/workflows/serverless-cicd.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        required: true
+        default: development
+        type: choice
+        options:
+          - development
+          - production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    serverless-${{ github.event_name == 'pull_request' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    github.event_name == 'push' && 'production' || inputs.environment }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  APP_DIR: Micro-SaaS-Terraform-Infra-Template
+  NODE_VERSION: "20"
+  TERRAFORM_VERSION: "1.10.5"
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  quality:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            Micro-SaaS-Terraform-Infra-Template/infra/lambda/api/package-lock.json
+            Micro-SaaS-Terraform-Infra-Template/infra/lambda/worker/package-lock.json
+            Micro-SaaS-Terraform-Infra-Template/frontend/package-lock.json
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Install and test API Lambda
+        working-directory: ${{ env.APP_DIR }}/infra/lambda/api
+        run: |
+          set -o pipefail
+          npm ci
+          npm test 2>&1 | tee api-test.log
+      - name: Install and test worker Lambda
+        working-directory: ${{ env.APP_DIR }}/infra/lambda/worker
+        run: |
+          set -o pipefail
+          npm ci
+          npm test 2>&1 | tee worker-test.log
+      - name: Test and build frontend
+        working-directory: ${{ env.APP_DIR }}/frontend
+        env:
+          API_ENDPOINT: https://api.example.test
+        run: |
+          set -o pipefail
+          npm ci
+          npm test 2>&1 | tee frontend-test.log
+          npm run build
+      - name: Check Terraform formatting
+        working-directory: ${{ env.APP_DIR }}
+        run: terraform fmt -check -recursive
+      - name: Validate application Terraform
+        working-directory: ${{ env.APP_DIR }}/infra/terraform
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Validate bootstrap Terraform
+        working-directory: ${{ env.APP_DIR }}/infra/bootstrap
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+      - name: Upload quality evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: quality-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            Micro-SaaS-Terraform-Infra-Template/infra/lambda/api/api-test.log
+            Micro-SaaS-Terraform-Infra-Template/infra/lambda/worker/worker-test.log
+            Micro-SaaS-Terraform-Infra-Template/frontend/frontend-test.log
+            Micro-SaaS-Terraform-Infra-Template/frontend/dist/
+
+  pull-request-plan:
+    name: Plan ${{ matrix.environment }}
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [development, production]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+      - name: Configure AWS through OIDC
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ matrix.environment == 'development' && vars.AWS_PLAN_ROLE_ARN_DEVELOPMENT || vars.AWS_PLAN_ROLE_ARN_PRODUCTION }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Initialize remote state
+        working-directory: ${{ env.APP_DIR }}/infra/terraform
+        run: |
+          terraform init -input=false \
+            -backend-config="environments/${{ matrix.environment }}.backend.hcl.example" \
+            -backend-config="bucket=${{ matrix.environment == 'development' && vars.TF_STATE_BUCKET_DEVELOPMENT || vars.TF_STATE_BUCKET_PRODUCTION }}" \
+            -backend-config="region=${{ vars.AWS_REGION || 'us-east-1' }}"
+      - name: Create plan
+        working-directory: ${{ env.APP_DIR }}/infra/terraform
+        run: |
+          set -o pipefail
+          terraform plan -input=false \
+            -var-file="environments/${{ matrix.environment }}.tfvars.example" \
+            -var="aws_region=${{ vars.AWS_REGION || 'us-east-1' }}" \
+            -out=tfplan 2>&1 | tee plan.log
+          terraform show -no-color tfplan > plan.txt
+      - name: Upload plan evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: plan-${{ matrix.environment }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            Micro-SaaS-Terraform-Infra-Template/infra/terraform/plan.log
+            Micro-SaaS-Terraform-Infra-Template/infra/terraform/plan.txt
+
+  deploy:
+    name: Deploy ${{ github.event_name == 'push' && 'production' || inputs.environment }}
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
+    needs: quality
+    environment: ${{ github.event_name == 'push' && 'production' || inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_ENV: ${{ github.event_name == 'push' && 'production' || inputs.environment }}
+      STATE_BUCKET: ${{ (github.event_name == 'push' || inputs.environment == 'production') && vars.TF_STATE_BUCKET_PRODUCTION || vars.TF_STATE_BUCKET_DEVELOPMENT }}
+      DEPLOY_ROLE_ARN: ${{ (github.event_name == 'push' || inputs.environment == 'production') && vars.AWS_DEPLOY_ROLE_ARN_PRODUCTION || vars.AWS_DEPLOY_ROLE_ARN_DEVELOPMENT }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+      - name: Configure AWS through OIDC
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Install Lambda production dependencies
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm ci --omit=dev --prefix infra/lambda/api
+          npm ci --omit=dev --prefix infra/lambda/worker
+      - name: Plan infrastructure
+        working-directory: ${{ env.APP_DIR }}/infra/terraform
+        run: |
+          set -o pipefail
+          terraform init -input=false \
+            -backend-config="environments/${DEPLOY_ENV}.backend.hcl.example" \
+            -backend-config="bucket=${STATE_BUCKET}" \
+            -backend-config="region=${{ vars.AWS_REGION || 'us-east-1' }}"
+          terraform plan -input=false \
+            -var-file="environments/${DEPLOY_ENV}.tfvars.example" \
+            -var="aws_region=${{ vars.AWS_REGION || 'us-east-1' }}" \
+            -out=tfplan 2>&1 | tee plan.log
+          terraform show -no-color tfplan > plan.txt
+      - name: Apply infrastructure
+        working-directory: ${{ env.APP_DIR }}/infra/terraform
+        run: terraform apply -input=false -auto-approve tfplan
+      - name: Build and publish frontend
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          API_ENDPOINT="$(terraform -chdir=infra/terraform output -raw api_endpoint)"
+          FRONTEND_BUCKET="$(terraform -chdir=infra/terraform output -raw frontend_bucket_name)"
+          DISTRIBUTION_ID="$(terraform -chdir=infra/terraform output -raw cloudfront_distribution_id)"
+          API_ENDPOINT="$API_ENDPOINT" npm run build --prefix frontend
+          aws s3 sync frontend/dist "s3://$FRONTEND_BUCKET" --delete
+          INVALIDATION_ID="$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths '/*' --query Invalidation.Id --output text)"
+          aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION_ID" --id "$INVALIDATION_ID"
+      - name: Post-deployment smoke test
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          API_ENDPOINT="$(terraform -chdir=infra/terraform output -raw api_endpoint)"
+          AUTH_ENABLED="$(terraform -chdir=infra/terraform output -raw auth_enabled)"
+          API_ENDPOINT="$API_ENDPOINT" AUTH_ENABLED="$AUTH_ENABLED" node scripts/smoke-test.mjs 2>&1 | tee smoke-test.log
+      - name: Upload deployment evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deployment-${{ env.DEPLOY_ENV }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            Micro-SaaS-Terraform-Infra-Template/infra/terraform/plan.log
+            Micro-SaaS-Terraform-Infra-Template/infra/terraform/plan.txt
+            Micro-SaaS-Terraform-Infra-Template/frontend/dist/
+            Micro-SaaS-Terraform-Infra-Template/smoke-test.log

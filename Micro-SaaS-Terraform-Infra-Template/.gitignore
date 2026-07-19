@@ -1,0 +1,24 @@
+# Terraform working data and generated plans/packages
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+*.plan
+infra/terraform/.*-lambda.zip
+infra/terraform/environments/*.backend.hcl
+infra/terraform/environments/*.tfvars
+!infra/terraform/environments/*.example
+
+# Node and frontend build output
+**/node_modules/
+frontend/dist/
+
+# Test/deployment reports
+*.log
+
+# Local credentials and settings
+.env
+.env.*
+!.env.example
+.DS_Store

@@ -1,0 +1,15 @@
+aws_region   = "us-east-1"
+project_name = "micro-saas"
+environment  = "development"
+
+enable_cognito               = false
+frontend_bucket_force_destroy = false
+assets_bucket_force_destroy   = false
+
+cors_allowed_origins        = ["https://example.com"]
+assets_cors_allowed_origins = ["https://example.com"]
+
+tags = {
+  Environment = "development"
+  Service     = "micro-saas"
+}

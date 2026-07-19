@@ -3,8 +3,14 @@
   "version": "1.0.0",
   "type": "module",
   "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.918.0",
-    "@aws-sdk/client-sqs": "^3.918.0"
+    "@aws-sdk/client-dynamodb": "^3.1090.0",
+    "@aws-sdk/client-sqs": "^3.1090.0"
   }
 }
