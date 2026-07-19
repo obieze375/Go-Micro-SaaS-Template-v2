@@ -14,12 +14,14 @@ data "archive_file" "api_lambda_zip" {
   type        = "zip"
   source_dir  = "${path.module}/../lambda/api"
   output_path = "${path.module}/.api-lambda.zip"
+  excludes    = ["index.test.mjs"]
 }
 
 data "archive_file" "worker_lambda_zip" {
   type        = "zip"
   source_dir  = "${path.module}/../lambda/worker"
   output_path = "${path.module}/.worker-lambda.zip"
+  excludes    = ["index.test.mjs"]
 }
 
 data "aws_iam_policy_document" "lambda_assume_role" {
@@ -139,7 +141,7 @@ data "aws_iam_policy_document" "api_access" {
   dynamic "statement" {
     for_each = toset(var.lambda_integration_kms_key_arns)
     content {
-      actions = ["kms:Decrypt"]
+      actions   = ["kms:Decrypt"]
       resources = [statement.value]
     }
   }
@@ -223,7 +225,7 @@ data "aws_iam_policy_document" "worker_access" {
   dynamic "statement" {
     for_each = toset(var.lambda_integration_kms_key_arns)
     content {
-      actions = ["kms:Decrypt"]
+      actions   = ["kms:Decrypt"]
       resources = [statement.value]
     }
   }
@@ -300,13 +302,14 @@ resource "aws_lambda_function" "worker" {
 
   environment {
     variables = {
-      MAIN_TABLE_NAME           = aws_dynamodb_table.work_items.name
-      TASK_QUEUE_URL            = aws_sqs_queue.work_queue.id
-      SES_IDENTITY              = var.ses_identity == null ? "" : var.ses_identity
-      SES_FROM_EMAIL            = var.notifications_sender_email == null ? "" : var.notifications_sender_email
-      TEMPLATE_RESULT_MESSAGE   = var.template_result_message
-      WORKER_BATCH_LIMIT        = tostring(var.worker_batch_limit)
+      MAIN_TABLE_NAME            = aws_dynamodb_table.work_items.name
+      TASK_QUEUE_URL             = aws_sqs_queue.work_queue.id
+      SES_IDENTITY               = var.ses_identity == null ? "" : var.ses_identity
+      SES_FROM_EMAIL             = var.notifications_sender_email == null ? "" : var.notifications_sender_email
+      TEMPLATE_RESULT_MESSAGE    = var.template_result_message
+      WORKER_BATCH_LIMIT         = tostring(var.worker_batch_limit)
       DEFAULT_WORKER_CONCURRENCY = tostring(var.default_worker_concurrency)
+      WORKER_RESULT_TTL_DAYS     = tostring(var.worker_result_ttl_days)
     }
   }
 

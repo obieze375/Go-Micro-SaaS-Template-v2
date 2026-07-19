@@ -8,7 +8,7 @@ locals {
     },
     var.tags
   )
-  cloudfront_aliases = var.domain_name == null ? [] : concat([var.domain_name], var.domain_aliases)
+  cloudfront_aliases   = var.domain_name == null ? [] : concat([var.domain_name], var.domain_aliases)
   default_callback_url = var.domain_name == null ? "https://example.com/callback" : "https://${var.domain_name}/callback"
   default_logout_url   = var.domain_name == null ? "https://example.com/logout" : "https://${var.domain_name}/logout"
 }
@@ -122,12 +122,12 @@ resource "aws_cloudfront_origin_access_control" "frontend" {
 }
 
 resource "aws_acm_certificate" "frontend" {
-  count             = var.domain_name == null ? 0 : 1
-  provider          = aws.us_east_1
-  domain_name       = var.domain_name
+  count                     = var.domain_name == null ? 0 : 1
+  provider                  = aws.us_east_1
+  domain_name               = var.domain_name
   subject_alternative_names = var.domain_aliases
-  validation_method = "DNS"
-  tags              = local.common_tags
+  validation_method         = "DNS"
+  tags                      = local.common_tags
 
   lifecycle {
     create_before_destroy = true
@@ -244,9 +244,9 @@ resource "aws_s3_bucket_policy" "frontend" {
 
 resource "aws_route53_record" "frontend_alias" {
   for_each = var.domain_name == null ? toset([]) : toset(local.cloudfront_aliases)
-  zone_id = var.hosted_zone_id
-  name    = each.value
-  type    = "A"
+  zone_id  = var.hosted_zone_id
+  name     = each.value
+  type     = "A"
 
   alias {
     name                   = aws_cloudfront_distribution.frontend.domain_name
@@ -347,12 +347,12 @@ resource "aws_cognito_user_pool_client" "spa" {
   name         = "${local.name_prefix}-app-client"
   user_pool_id = aws_cognito_user_pool.auth[0].id
 
-  generate_secret               = false
-  explicit_auth_flows           = ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]
+  generate_secret                      = false
+  explicit_auth_flows                  = ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_USER_SRP_AUTH"]
   allowed_oauth_flows_user_pool_client = true
-  allowed_oauth_flows           = ["code"]
-  allowed_oauth_scopes          = ["email", "openid", "profile"]
-  supported_identity_providers  = ["COGNITO"]
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["email", "openid", "profile"]
+  supported_identity_providers         = ["COGNITO"]
 
   callback_urls = [local.default_callback_url]
   logout_urls   = [local.default_logout_url]
@@ -363,9 +363,9 @@ resource "aws_apigatewayv2_api" "http" {
   protocol_type = "HTTP"
 
   cors_configuration {
-    allow_headers = ["authorization", "content-type", "x-requested-with"]
-    allow_methods = ["GET", "POST", "OPTIONS"]
-    allow_origins = var.cors_allowed_origins
+    allow_headers  = ["authorization", "content-type", "x-requested-with"]
+    allow_methods  = ["GET", "POST", "OPTIONS"]
+    allow_origins  = var.cors_allowed_origins
     expose_headers = ["content-type", "x-amzn-requestid"]
     max_age        = 3600
   }

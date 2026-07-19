@@ -18,10 +18,10 @@ output "frontend_url" {
   value = length(var.domain_aliases) > 0 ? format(
     "https://%s",
     var.domain_aliases[0]
-  ) : var.domain_name == null ? format(
+    ) : var.domain_name == null ? format(
     "https://%s",
     aws_cloudfront_distribution.frontend.domain_name
-  ) : format(
+    ) : format(
     "https://%s",
     var.domain_name
   )
@@ -70,4 +70,9 @@ output "cognito_user_pool_id" {
 output "cognito_user_pool_client_id" {
   description = "Cognito app client ID (if enabled)."
   value       = var.enable_cognito ? aws_cognito_user_pool_client.spa[0].id : null
+}
+
+output "auth_enabled" {
+  description = "Whether task API routes require Cognito authentication."
+  value       = var.enable_cognito
 }

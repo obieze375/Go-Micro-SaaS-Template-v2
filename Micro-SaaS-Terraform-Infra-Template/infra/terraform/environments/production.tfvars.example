@@ -1,0 +1,19 @@
+aws_region   = "us-east-1"
+project_name = "micro-saas"
+environment  = "production"
+
+enable_cognito                = false
+frontend_bucket_force_destroy = false
+assets_bucket_force_destroy   = false
+
+# Replace with the deployed frontend domain before production use.
+cors_allowed_origins        = ["https://example.com"]
+assets_cors_allowed_origins = ["https://example.com"]
+
+api_log_retention_days    = 90
+lambda_log_retention_days = 90
+
+tags = {
+  Environment = "production"
+  Service     = "micro-saas"
+}
