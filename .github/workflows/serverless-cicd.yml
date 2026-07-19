@@ -107,7 +107,11 @@ jobs:
     name: Plan ${{ matrix.environment }}
     if: >-
       github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.AWS_PLAN_ROLE_ARN_DEVELOPMENT != '' &&
+      vars.AWS_PLAN_ROLE_ARN_PRODUCTION != '' &&
+      vars.TF_STATE_BUCKET_DEVELOPMENT != '' &&
+      vars.TF_STATE_BUCKET_PRODUCTION != ''
     needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 20

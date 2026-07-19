@@ -148,7 +148,9 @@ Access Analyzer and CloudTrail to tighten the initial policy.
   calls, tests/builds the dependency-free frontend, checks Terraform formatting,
   and validates both Terraform roots.
 - Trusted PRs plan development and production through separate OIDC plan roles.
-  Plans, readable plan output, logs, and frontend output are retained 14 days.
+  Plans skip cleanly during initial setup until all plan-role and state-bucket
+  variables listed above exist. Readable plan output, logs, and frontend output
+  are retained 14 days.
 - A push/merge to `main` deploys production. Manual workflow dispatch deploys
   development or production. Production always uses the literal GitHub
   `production` environment.
